@@ -3,43 +3,44 @@ require('dotenv').config();
 
 const fs = require('fs');
 const path = require('path');
-const { Telegraf, Markup } = require('telegraf');
+const { Telegraf, Markup, session } = require('telegraf');
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
-const USERS_FILE = path.join(__dirname, 'users.json');
 
 if (!BOT_TOKEN) {
-  console.error("❌ .env faylida BOT_TOKEN topilmadi!");
+  console.error('BOT_TOKEN .env faylida topilmadi!');
   process.exit(1);
 }
 
 const bot = new Telegraf(BOT_TOKEN);
-const pendingUsers = new Map();
+const USERS_FILE = path.join(__dirname, 'users.json');
 
-// FOYDALANUVCHILAR FAYLI
+bot.use(session({
+  defaultSession: () => ({})
+}));
+
+// =====================
+// MIJOZLAR BAZASI
+// =====================
+
 function getUsers() {
   try {
-    if (!fs.existsSync(USERS_FILE)) {
-      fs.writeFileSync(USERS_FILE, '[]', 'utf8');
-    }
+    if (!fs.existsSync(USERS_FILE)) return [];
 
-    return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+    const data = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+    return Array.isArray(data) ? data : [];
   } catch (error) {
-    console.error(error);
+    console.error('Users xatosi:', error.message);
     return [];
   }
 }
 
-// FOYDALANUVCHINI SAQLASH
 function saveUser(user) {
   const users = getUsers();
+  const index = users.findIndex(u => u.id === user.id);
 
-  const index = users.findIndex(
-    item => item.telegramId === user.telegramId
-  );
-
-  if (index !== -1) {
-    users[index] = user;
+  if (index >= 0) {
+    users[index] = { ...users[index], ...user };
   } else {
     users.push(user);
   }
@@ -51,234 +52,358 @@ function saveUser(user) {
   );
 }
 
-// ASOSIY MENYU
-const mainMenu = Markup.keyboard([
-  ["🏠 Xonadon tanlash", "📅 Ko'rik belgilash"],
-  ["📞 Menejer bilan aloqa", "ℹ️ Xonadon haqida"]
-]).resize();
+function updateUser(id, data) {
+  const users = getUsers();
+  const index = users.findIndex(u => u.id === id);
 
-// XONADONLAR MENYUSI
-const apartmentsMenu = Markup.keyboard([
-  ["1 xonali (39,4 m²)", "1 xonali (44,2 m²)"],
-  ["2 xonali (62,4 m²)", "2 xonali (62,8 m²)"],
-  ["3 xonali (85,7 m²)"],
-  ["⬅️ Ortga"]
-]).resize();
-
-// XONADONLAR MA'LUMOTLARI
-const apartmentDetails = {
-  "1 xonali (39,4 m²)":
-    "🏢 1 xonali xonadon — 39,4 m²\n\n" +
-    "• Xoll: 8,56 m²\n" +
-    "• Mehmonxona: 14,72 m²\n" +
-    "• Oshxona: 8,53 m²\n" +
-    "• Sanuzel: 2,72 m²",
-
-  "1 xonali (44,2 m²)":
-    "🏢 1 xonali xonadon — 44,2 m²\n\n" +
-    "• Xoll: 12,96 m²\n" +
-    "• Mehmonxona: 14,72 m²\n" +
-    "• Oshxona: 8,53 m²\n" +
-    "• Sanuzel: 2,9 m²",
-
-  "2 xonali (62,4 m²)":
-    "🏢 2 xonali xonadon — 62,4 m²\n\n" +
-    "• Xoll: 12,2 m²\n" +
-    "• Mehmonxona: 14,72 m²\n" +
-    "• Yotoqxona: 12,81 m²\n" +
-    "• Garderob: 4,82 m²\n" +
-    "• Oshxona: 8,53 m²\n" +
-    "• Sanuzel: 2,9 m²",
-
-  "2 xonali (62,8 m²)":
-    "🏢 2 xonali xonadon — 62,8 m²\n\n" +
-    "• Xoll: 12,96 m²\n" +
-    "• Mehmonxona: 14,72 m²\n" +
-    "• Yotoqxona: 18,2 m²\n" +
-    "• Oshxona: 8,53 m²\n" +
-    "• Sanuzel: 2,9 m²",
-
-  "3 xonali (85,7 m²)":
-    "🏢 3 xonali xonadon — 85,7 m²\n\n" +
-    "• Xoll: 16,6 m²\n" +
-    "• Mehmonxona: 14,72 m²\n" +
-    "• Yotoqxona 1: 12,81 m²\n" +
-    "• Yotoqxona 2: 18,2 m²\n" +
-    "• Garderob: 4,82 m²\n" +
-    "• Oshxona: 8,53 m²\n" +
-    "• Sanuzel: 2,9 m²"
-};
-
-// TELEFONNI SAQLASH
-async function savePhone(ctx, phone) {
-  const pending = pendingUsers.get(ctx.from.id);
-
-  if (!pending || !pending.name) {
-    return ctx.reply("Iltimos, /start buyrug'ini bosing.");
+  if (index >= 0) {
+    users[index] = { ...users[index], ...data };
+  } else {
+    users.push({
+      id,
+      name: 'Ko‘rik uchun yozilgan mijoz',
+      phone: '',
+      rooms: '',
+      username: '',
+      date: new Date().toLocaleString('uz-UZ'),
+      ...data
+    });
   }
 
-  const user = {
-    telegramId: ctx.from.id,
-    username: ctx.from.username || '',
-    name: pending.name,
-    phone: phone,
-    registeredAt: new Date().toISOString()
-  };
-
-  try {
-    saveUser(user);
-    pendingUsers.delete(ctx.from.id);
-
-    await ctx.reply(
-      "✅ Ko'rik uchun muvaffaqiyatli ro'yxatdan o'tdingiz!\n\n" +
-      "👤 Ism: " + user.name + "\n" +
-      "📞 Telefon: " + user.phone + "\n\n" +
-      "📞 Menejerlarimiz tez orada siz bilan bog'lanishadi.",
-      mainMenu
-    );
-  } catch (error) {
-    console.error("Saqlash xatosi:", error);
-    await ctx.reply("❌ Ma'lumotni saqlashda xatolik yuz berdi.");
-  }
+  fs.writeFileSync(
+    USERS_FILE,
+    JSON.stringify(users, null, 2),
+    'utf8'
+  );
 }
 
-// START — FAQAT SALOMLASHISH
-bot.start(async (ctx) => {
-  pendingUsers.delete(ctx.from.id);
+// =====================
+// MENYU
+// =====================
+
+const mainMenu = Markup.keyboard([
+  ['🏠 Xonadon tanlash'],
+  ['📅 Ko‘rik belgilash'],
+  ['📞 Menejer bilan aloqa'],
+  ['ℹ️ Bosh sahifa']
+]).resize();
+
+const phoneMenu = Markup.keyboard([
+  [Markup.button.contactRequest('📱 Telefon raqamni yuborish')]
+]).resize();
+
+// =====================
+// START
+// =====================
+
+bot.start(async ctx => {
+  ctx.session.step = null;
+
+  const user = getUsers().find(u => u.id === ctx.from.id);
+
+  if (user) {
+    return ctx.reply(
+      `Assalomu alaykum, ${user.name}! 👋
+
+Star House botiga xush kelibsiz! 🏠
+
+Sizga qanday uy kerak?`,
+      Markup.inlineKeyboard([
+        [
+          Markup.button.callback('1 xonali', 'rooms_1'),
+          Markup.button.callback('2 xonali', 'rooms_2')
+        ],
+        [
+          Markup.button.callback('3 xonali', 'rooms_3')
+        ]
+      ])
+    );
+  }
 
   return ctx.reply(
-    "🏠 Assalomu alaykum!\n\n" +
-    "Star House Residence botiga xush kelibsiz!\n\n" +
-    "Bizning xonadonlarimiz bilan tanishing va o'zingizga mos xonadonni tanlang.\n\n" +
-    "👇 Kerakli bo'limni tanlang:",
-    mainMenu
+    `Assalomu alaykum! 👋
+
+Star House botiga xush kelibsiz! 🏠
+
+Sizga qanday uy kerak?`,
+    Markup.inlineKeyboard([
+      [
+        Markup.button.callback('1 xonali', 'rooms_1'),
+        Markup.button.callback('2 xonali', 'rooms_2')
+      ],
+      [
+        Markup.button.callback('3 xonali', 'rooms_3')
+      ]
+    ])
   );
 });
 
-// TELEFON KONTAKTINI QABUL QILISH
-bot.on('contact', async (ctx) => {
-  const pending = pendingUsers.get(ctx.from.id);
+// =====================
+// XONADON TANLASH
+// =====================
 
-  if (!pending || pending.step !== 'phone') {
-    return;
-  }
+bot.hears('🏠 Xonadon tanlash', ctx => {
+  ctx.session.step = null;
+
+  return ctx.reply(
+    '🏠 Sizga necha xonali uy kerak?',
+    Markup.inlineKeyboard([
+      [
+        Markup.button.callback('1 xonali', 'rooms_1'),
+        Markup.button.callback('2 xonali', 'rooms_2')
+      ],
+      [
+        Markup.button.callback('3 xonali', 'rooms_3')
+      ]
+    ])
+  );
+});
+
+bot.action(/^rooms_(1|2|3)$/, async ctx => {
+  await ctx.answerCbQuery();
+
+  ctx.session.rooms = ctx.match[1] + ' xonali';
+  ctx.session.step = 'name';
+
+  return ctx.reply(
+    `✅ Tanlangan uy: ${ctx.session.rooms}
+
+👤 Ism va familiyangizni kiriting:`
+  );
+});
+
+// =====================
+// TELEFON VA ISM
+// =====================
+
+bot.on('contact', async ctx => {
+  if (ctx.session.step !== 'phone') return;
 
   const contact = ctx.message.contact;
 
   if (contact.user_id && contact.user_id !== ctx.from.id) {
     return ctx.reply(
-      "❌ Iltimos, o'zingizning telefon raqamingizni yuboring."
+      '❌ Iltimos, o‘zingizning raqamingizni yuboring.',
+      phoneMenu
     );
   }
 
-  await savePhone(ctx, contact.phone_number);
+  return finishRegistration(ctx, contact.phone_number);
 });
 
-// BARCHA MATN XABARLARI
-bot.on('text', async (ctx) => {
-  const message = ctx.message.text.trim();
-  const userId = ctx.from.id;
-  const pending = pendingUsers.get(userId);
+async function finishRegistration(ctx, phone) {
+  const user = {
+    id: ctx.from.id,
+    name: ctx.session.userName,
+    phone,
+    rooms: ctx.session.rooms || '',
+    username: ctx.from.username || 'Yo‘q',
+    date: new Date().toLocaleString('uz-UZ')
+  };
 
-  // ISMNI QABUL QILISH
-  if (pending && pending.step === 'name') {
-    if (message.length < 2 || message.length > 100) {
-      return ctx.reply("❌ Ism va familiyangizni to'g'ri kiriting.");
+  try {
+    saveUser(user);
+  } catch (error) {
+    console.error(error.message);
+    return ctx.reply('❌ Ma’lumotni saqlashda xatolik!');
+  }
+
+  ctx.session.step = null;
+
+  return ctx.reply(
+    `✅ Ma’lumotlaringiz saqlandi!
+
+👤 Ism: ${user.name}
+📞 Telefon: ${user.phone}
+🏠 Xonadon: ${user.rooms}
+
+Tez orada menejerimiz siz bilan bog‘lanadi!`,
+    mainMenu
+  );
+}
+
+// =====================
+// KO‘RIK BELGILASH
+// =====================
+
+bot.hears('📅 Ko‘rik belgilash', ctx => {
+  return ctx.reply(
+    '📅 Qaysi sana sizga qulay?',
+    Markup.inlineKeyboard([
+      [
+        Markup.button.callback('Bugun', 'date_today'),
+        Markup.button.callback('Ertaga', 'date_tomorrow')
+      ]
+    ])
+  );
+});
+
+bot.action(/^date_(today|tomorrow)$/, async ctx => {
+  await ctx.answerCbQuery();
+
+  ctx.session.visitDate =
+    ctx.match[1] === 'today' ? 'Bugun' : 'Ertaga';
+
+  return ctx.reply(
+    '🕒 Ko‘rik vaqtini tanlang:',
+    Markup.inlineKeyboard([
+      [
+        Markup.button.callback('10:00', 'time_10'),
+        Markup.button.callback('12:00', 'time_12')
+      ],
+      [
+        Markup.button.callback('15:00', 'time_15'),
+        Markup.button.callback('17:00', 'time_17')
+      ]
+    ])
+  );
+});
+
+bot.action(/^time_(10|12|15|17)$/, async ctx => {
+  await ctx.answerCbQuery();
+
+  const date = ctx.session.visitDate || 'Belgilanmagan';
+  const time = ctx.match[1] + ':00';
+
+  const user = getUsers().find(u => u.id === ctx.from.id);
+
+  updateUser(ctx.from.id, {
+    visitDate: date,
+    visitTime: time,
+    name: user?.name || ctx.from.first_name,
+    phone: user?.phone || '',
+    rooms: user?.rooms || '',
+    username: ctx.from.username || 'Yo‘q'
+  });
+
+  ctx.session.visitDate = null;
+
+  return ctx.reply(
+    `✅ Ko‘rik uchun so‘rovingiz qabul qilindi!
+
+📅 Sana: ${date}
+🕒 Vaqt: ${time}
+
+Ma’lumotlaringiz saqlandi!`,
+    mainMenu
+  );
+});
+
+// =====================
+// MENEJER BILAN ALOQA
+// =====================
+
+bot.hears('📞 Menejer bilan aloqa', ctx => {
+  return ctx.reply(
+    `📞 MENEJER BILAN ALOQA
+
+☎️ +998 88 459 77 77
+☎️ +998 97 956 00 00`,
+    mainMenu
+  );
+});
+
+// =====================
+// BOSH SAHIFA
+// =====================
+
+bot.hears('ℹ️ Bosh sahifa', ctx => {
+  ctx.session.step = null;
+
+  return ctx.reply(
+    '🏠 Siz asosiy menyudasiz!',
+    mainMenu
+  );
+});
+
+// =====================
+// MATNLARNI QABUL QILISH
+// =====================
+
+bot.on('text', async ctx => {
+  const text = ctx.message.text.trim();
+
+  if (text.startsWith('/')) return;
+
+  if (ctx.session.step === 'name') {
+    if (text.length < 2 || text.length > 60) {
+      return ctx.reply('❌ Ism va familiyangizni to‘g‘ri kiriting.');
     }
 
-    pending.name = message;
-    pending.step = 'phone';
+    ctx.session.userName = text;
+    ctx.session.step = 'phone';
 
     return ctx.reply(
-      "📞 Endi telefon raqamingizni yuboring.\n\n" +
-      "Pastdagi tugmani bosib raqamingizni jo'nating yoki +998901234567 ko'rinishida yozing.",
-      Markup.keyboard([
-        [Markup.button.contactRequest("📱 Telefon raqamni yuborish")]
-      ]).resize().oneTime()
+      `📱 Telefon raqamingizni kiriting.
+
+Masalan: +998901234567
+
+Yoki pastdagi tugmani bosing:`,
+      phoneMenu
     );
   }
 
-  // TELEFON RAQAMINI QABUL QILISH
-  if (pending && pending.step === 'phone') {
-    const phone = message.replace(/[\s()-]/g, '');
+  if (ctx.session.step === 'phone') {
+    const phone = text.replace(/[^\d+]/g, '');
 
     if (!/^\+?\d{9,15}$/.test(phone)) {
       return ctx.reply(
-        "❌ Telefon raqam noto'g'ri.\n" +
-        "Masalan: +998901234567"
+        '❌ Telefon raqami noto‘g‘ri!',
+        phoneMenu
       );
     }
 
-    return savePhone(ctx, phone);
+    return finishRegistration(ctx, phone);
+  }
+});
+
+// =====================
+// ADMIN: MIJOZLAR
+// =====================
+
+bot.command('users', async ctx => {
+  const users = getUsers();
+
+  if (!users.length) {
+    return ctx.reply('Hozircha mijozlar yo‘q.');
   }
 
-  // XONADON TANLASH
-  if (message === "🏠 Xonadon tanlash") {
-    return ctx.reply(
-      "🏢 Qiziqtirgan xonadon turini tanlang:",
-      apartmentsMenu
-    );
-  }
+  await ctx.reply(`👥 Jami mijozlar: ${users.length}`);
 
-  // XONADON HAQIDA
-  if (message === "ℹ️ Xonadon haqida") {
-    return ctx.reply(
-      "🏠 Xonadonlarimiz haqida batafsil ma'lumot:\n\n" +
-      "Kerakli xonadon turini tanlang:",
-      apartmentsMenu
-    );
-  }
+  for (let i = 0; i < users.length; i++) {
+    const u = users[i];
 
-  // XONADON MA'LUMOTLARI
-  if (apartmentDetails[message]) {
-    return ctx.reply(
-      apartmentDetails[message],
-      apartmentsMenu
-    );
-  }
-
-  // ORQAGA
-  if (message === "⬅️ Ortga") {
-    return ctx.reply(
-      "🏠 Asosiy menyuga qaytdingiz:",
-      mainMenu
-    );
-  }
-
-  // KO'RIK BELGILASH
-  if (message === "📅 Ko'rik belgilash") {
-    pendingUsers.set(userId, { step: 'name' });
-
-    return ctx.reply(
-      "📅 Xonadon ko'rigiga yozilish\n\n" +
-      "Iltimos, ism va familiyangizni kiriting:"
-    );
-  }
-
-  // MENEJER BILAN ALOQA
-  if (message === "📞 Menejer bilan aloqa") {
-    return ctx.reply(
-      "📞 Menejer bilan bog'lanish:\n\n" +
-      "+998 88 459 77 77\n" +
-      "+998 97 956 00 00",
-      mainMenu
+    await ctx.reply(
+      `${i + 1}. 👤 ${u.name}
+📞 Telefon: ${u.phone || 'Yo‘q'}
+🏠 Xonadon: ${u.rooms || 'Tanlanmagan'}
+📅 Ko‘rik sanasi: ${u.visitDate || 'Belgilanmagan'}
+🕒 Ko‘rik vaqti: ${u.visitTime || 'Belgilanmagan'}
+🆔 ID: ${u.id}
+📅 Ro‘yxatdan o‘tgan: ${u.date || 'Yo‘q'}`
     );
   }
 });
 
-// XATOLIKLARNI USHLASH
-bot.catch((error, ctx) => {
-  console.error("❌ Bot xatosi:", error);
+// =====================
+// XATOLIKLAR
+// =====================
+
+bot.catch(error => {
+  console.error('BOT XATOSI:', error);
 });
 
-// BOTNI ISHGA TUSHIRISH
+// =====================
+// ISHGA TUSHIRISH
+// =====================
+
 bot.launch()
-  .then(() => {
-    console.log("✅ Star House Residence bot ishga tushdi!");
-  })
-  .catch((error) => {
-    console.error("❌ Botni ishga tushirishda xatolik:", error);
+  .then(() => console.log('✅ Star House bot ishga tushdi!'))
+  .catch(error => {
+    console.error('BOT XATOSI:', error.message);
+    process.exit(1);
   });
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
 process.once('SIGTERM', () => bot.stop('SIGTERM'));
+
